@@ -1,626 +1,719 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from "react";
 import {
-  Wallet,
-  HeartHandshake,
-  PieChart,
-  Plus,
-  ChevronLeft,
-  ChevronRight,
-  Trash2,
-  Lock,
-  Download,
-  Search,
-  Edit3,
-  Check,
-  X,
-  TrendingUp,
-  TrendingDown,
-  Minus,
-  FileText,
-  CreditCard,
-  Banknote,
-  ArrowRightLeft,
-  Smartphone,
-  ShieldCheck,
-} from 'lucide-react';
+  collection,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  query,
+  orderBy,
+  serverTimestamp,
+} from "firebase/firestore";
+import { db } from "./firebase";
 
-const STORAGE_TX_KEY = 'my_ledger_transactions_v1';
-const STORAGE_CEREMONY_KEY = 'my_ledger_ceremony_history_v1';
+// ---- 인라인 SVG 아이콘 (별도 패키지 오류 방지) ----
+const Icon = ({ path, className = "w-5 h-5" }) => (
+  <svg
+    className={className}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    {path}
+  </svg>
+);
 
-const EXPENSE_CATEGORIES = ['식비', '카페/간식', '교통/차량', '쇼핑', '주거/통신', '의료/건강', '문화/여가', '교육/육아', '생활용품', '경조사', '기타'];
-const INCOME_CATEGORIES = ['급여', '상여/인센티브', '부수입', '투자수익', '용돈', '경조사', '기타'];
-const PAYMENT_METHODS = [
-  { id: '카드', label: '카드', icon: CreditCard },
-  { id: '계좌이체', label: '계좌이체', icon: ArrowRightLeft },
-  { id: '현금', label: '현금', icon: Banknote },
-  { id: '간편결제', label: '간편결제', icon: Smartphone },
+const WalletIcon = ({ className }) => (
+  <Icon
+    className={className}
+    path={
+      <>
+        <path d="M21 12V7H5a2 2 0 0 1 0-4h14v4" />
+        <path d="M3 5v14a2 2 0 0 0 2 2h16v-5" />
+        <path d="M18 12a2 2 0 0 0 0 4h4v-4Z" />
+      </>
+    }
+  />
+);
+
+const HeartIcon = ({ className }) => (
+  <Icon
+    className={className}
+    path={
+      <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+    }
+  />
+);
+
+const PieIcon = ({ className }) => (
+  <Icon
+    className={className}
+    path={
+      <>
+        <path d="M21.21 15.89A10 10 0 1 1 8 2.83" />
+        <path d="M22 12A10 10 0 0 0 12 2v10Z" />
+      </>
+    }
+  />
+);
+
+const ShieldIcon = ({ className }) => (
+  <Icon
+    className={className}
+    path={<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />}
+  />
+);
+
+const ChevronLeft = ({ className }) => (
+  <Icon className={className} path={<path d="m15 18-6-6 6-6" />} />
+);
+
+const ChevronRight = ({ className }) => (
+  <Icon className={className} path={<path d="m9 18 6-6-6-6" />} />
+);
+
+const PlusIcon = ({ className }) => (
+  <Icon
+    className={className}
+    path={
+      <>
+        <path d="M5 12h14" />
+        <path d="M12 5v14" />
+      </>
+    }
+  />
+);
+
+const TrashIcon = ({ className }) => (
+  <Icon
+    className={className}
+    path={
+      <>
+        <path d="M3 6h18" />
+        <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+        <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+      </>
+    }
+  />
+);
+
+const DownloadIcon = ({ className }) => (
+  <Icon
+    className={className}
+    path={
+      <>
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+        <polyline points="7 10 12 15 17 10" />
+        <line x1="12" x2="12" y1="15" y2="3" />
+      </>
+    }
+  />
+);
+
+const CloudIcon = ({ className }) => (
+  <Icon
+    className={className}
+    path={<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />}
+  />
+);
+
+// ---- 상수 정의 ----
+const EXPENSE_CATEGORIES = [
+  "식비",
+  "교통/차량",
+  "주거/통신",
+  "생활용품",
+  "쇼핑/의류",
+  "건강/의료",
+  "문화/여가",
+  "교육/육아",
+  "경조사",
+  "기타",
 ];
 
-const DONUT_COLORS = [
-  '#2563EB', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6',
-  '#06B6D4', '#EC4899', '#84CC16', '#F97316', '#6366F1', '#64748B',
+const INCOME_CATEGORIES = ["급여", "상여/보너스", "금융/투자", "부수입", "용돈/기타"];
+
+const PAYMENT_METHODS = ["카드", "계좌이체", "현금", "간편결제"];
+
+const CEREMONY_TYPES = ["결혼식", "장례식", "돌잔치", "생신/칠순", "승진/개업", "기타"];
+
+const CHART_COLORS = [
+  "#3b82f6",
+  "#ef4444",
+  "#10b981",
+  "#f59e0b",
+  "#8b5cf6",
+  "#ec4899",
+  "#06b6d4",
+  "#64748b",
+  "#84cc16",
+  "#f97316",
 ];
 
-function getTodayStr() {
+const getTodayStr = () => {
   const d = new Date();
   const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
-}
+};
 
-function getMonthKey(dateStr) {
-  return (dateStr || getTodayStr()).slice(0, 7);
-}
+const getCurrentMonthStr = () => getTodayStr().slice(0, 7);
 
-function shiftMonth(monthKey, delta) {
-  const [y, m] = monthKey.split('-').map(Number);
-  const d = new Date(y, m - 1 + delta, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
-function formatMonthLabel(monthKey) {
-  const [y, m] = monthKey.split('-');
-  return `${y}년 ${Number(m)}월`;
-}
-
-function formatKRW(num) {
-  const n = Number(num) || 0;
-  return n.toLocaleString('ko-KR');
-}
-
-function parseAmount(str) {
-  return Number(String(str).replace(/[^0-9]/g, '')) || 0;
-}
-
-function downloadFile(content, filename, mimeType) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
-function SimpleDonutChart({ data, total }) {
-  if (!total || data.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-8 text-slate-400 text-sm">
-        해당 월의 지출 데이터가 없습니다.
-      </div>
-    );
-  }
-
-  const size = 180;
-  const strokeWidth = 28;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  let cumulativePercent = 0;
-
-  return (
-    <div className="relative flex items-center justify-center">
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
-        {data.map((item, idx) => {
-          const percent = item.amount / total;
-          const dashLength = percent * circumference;
-          const dashOffset = -cumulativePercent * circumference;
-          cumulativePercent += percent;
-          return (
-            <circle
-              key={item.category}
-              cx={size / 2}
-              cy={size / 2}
-              r={radius}
-              fill="transparent"
-              stroke={DONUT_COLORS[idx % DONUT_COLORS.length]}
-              strokeWidth={strokeWidth}
-              strokeDasharray={`${dashLength} ${circumference}`}
-              strokeDashoffset={dashOffset}
-            />
-          );
-        })}
-      </svg>
-      <div className="absolute flex flex-col items-center text-center">
-        <span className="text-[11px] text-slate-500">총 지출</span>
-        <span className="text-base font-bold text-slate-800">{formatKRW(total)}원</span>
-      </div>
-    </div>
-  );
-}
-
-function SixMonthBarChart({ series }) {
-  const maxVal = Math.max(
-    1,
-    ...series.map((s) => Math.max(s.income, s.expense))
-  );
-
-  return (
-    <div className="flex items-end justify-between gap-2 h-44 pt-4 px-1">
-      {series.map((item) => {
-        const incH = Math.round((item.income / maxVal) * 100);
-        const expH = Math.round((item.expense / maxVal) * 100);
-        return (
-          <div key={item.monthKey} className="flex-1 flex flex-col items-center gap-1.5 h-full">
-            <div className="flex items-end justify-center gap-1 w-full flex-1">
-              <div
-                title={`수입: ${formatKRW(item.income)}원`}
-                className="w-2.5 sm:w-3.5 bg-blue-500 rounded-t-sm transition-all duration-300"
-                style={{ height: `${Math.max(item.income > 0 ? 4 : 0, incH)}%` }}
-              />
-              <div
-                title={`지출: ${formatKRW(item.expense)}원`}
-                className="w-2.5 sm:w-3.5 bg-rose-400 rounded-t-sm transition-all duration-300"
-                style={{ height: `${Math.max(item.expense > 0 ? 4 : 0, expH)}%` }}
-              />
-            </div>
-            <span className="text-[11px] font-medium text-slate-500">
-              {Number(item.monthKey.slice(5))}월
-            </span>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
+const formatKRW = (n) => `${Number(n || 0).toLocaleString("ko-KR")}원`;
 
 export default function LedgerApp() {
-  const [activeTab, setActiveTab] = useState('ledger');
-  const [selectedMonth, setSelectedMonth] = useState(getMonthKey(getTodayStr()));
-  const [includeCeremonyInStats, setIncludeCeremonyInStats] = useState(true);
+  const [activeTab, setActiveTab] = useState("ledger"); // ledger | ceremony | summary
+  const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthStr());
 
-  const [transactions, setTransactions] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_TX_KEY);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  // Firestore 실시간 데이터
+  const [transactions, setTransactions] = useState([]);
+  const [ceremonies, setCeremonies] = useState([]);
+  const [syncStatus, setSyncStatus] = useState("connecting"); // connecting | synced | error
+  const [syncError, setSyncError] = useState("");
 
-  const [ceremonies, setCeremonies] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_CEREMONY_KEY);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(transactions));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [transactions]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_CEREMONY_KEY, JSON.stringify(ceremonies));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [ceremonies]);
-
-  const [txType, setTxType] = useState('expense');
+  // 가계부 입력 폼 상태
+  const [txType, setTxType] = useState("expense");
   const [txDate, setTxDate] = useState(getTodayStr());
-  const [txAmount, setTxAmount] = useState('');
-  const [txCategory, setTxCategory] = useState('식비');
-  const [txPayment, setTxPayment] = useState('카드');
-  const [txDesc, setTxDesc] = useState('');
-  const [txFilter, setTxFilter] = useState('all');
+  const [txAmount, setTxAmount] = useState("");
+  const [txCategory, setTxCategory] = useState("식비");
+  const [txMethod, setTxMethod] = useState("카드");
+  const [txMemo, setTxMemo] = useState("");
+  const [txFilter, setTxFilter] = useState("all"); // all | expense | income
+  const [isSavingTx, setIsSavingTx] = useState(false);
 
-  const [cDate, setCDate] = useState(getTodayStr());
-  const [cDirection, setCDirection] = useState('send');
-  const [cEventType, setCEventType] = useState('결혼식');
-  const [cAmount, setCAmount] = useState('');
-  const [cAffiliation, setCAffiliation] = useState('');
-  const [cName, setCName] = useState('');
-  const [cAttended, setCAttended] = useState(true);
-  const [cMemo, setCMemo] = useState('');
-  const [cSearch, setCSearch] = useState('');
+  // 경조사 입력 폼 상태
+  const [ceDate, setCeDate] = useState(getTodayStr());
+  const [ceDirection, setCeDirection] = useState("sent"); // sent(보냄) | received(받음)
+  const [ceType, setCeType] = useState("결혼식");
+  const [ceName, setCeName] = useState("");
+  const [ceRelation, setCeRelation] = useState("");
+  const [ceAmount, setCeAmount] = useState("");
+  const [ceMemo, setCeMemo] = useState("");
+  const [ceSearch, setCeSearch] = useState("");
+  const [ceFilterDir, setCeFilterDir] = useState("all");
+  const [isSavingCe, setIsSavingCe] = useState(false);
+
+  // 경조사 정정 메모 상태
   const [editingNoteId, setEditingNoteId] = useState(null);
-  const [noteInput, setNoteInput] = useState('');
+  const [noteInput, setNoteInput] = useState("");
 
-  const [toast, setToast] = useState('');
-  const showToast = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(''), 2200);
-  };
+  // Firestore 실시간 구독
+  useEffect(() => {
+    setSyncStatus("connecting");
 
-  const handleTxTypeChange = (type) => {
-    setTxType(type);
-    setTxCategory(type === 'expense' ? EXPENSE_CATEGORIES[0] : INCOME_CATEGORIES[0]);
-  };
+    const txQuery = query(collection(db, "transactions"), orderBy("date", "desc"));
+    const ceQuery = query(collection(db, "ceremonies"), orderBy("date", "desc"));
 
-  const handleAddTransaction = (e) => {
-    e.preventDefault();
-    const amount = parseAmount(txAmount);
-    if (amount <= 0) {
-      showToast('금액을 입력해 주세요.');
-      return;
-    }
-    const newItem = {
-      id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      type: txType,
-      date: txDate || getTodayStr(),
-      amount,
-      category: txCategory,
-      payment: txPayment,
-      description: txDesc.trim() || txCategory,
-      createdAt: new Date().toISOString(),
-    };
-    setTransactions((prev) => [newItem, ...prev]);
-    setSelectedMonth(getMonthKey(newItem.date));
-    setTxAmount('');
-    setTxDesc('');
-    showToast(`${txType === 'income' ? '수입' : '지출'} ${formatKRW(amount)}원이 등록되었습니다.`);
-  };
-
-  const handleDeleteTransaction = (id) => {
-    setTransactions((prev) => prev.filter((item) => item.id !== id));
-    showToast('가계부 내역이 삭제되었습니다.');
-  };
-
-  const handleAddCeremony = (e) => {
-    e.preventDefault();
-    const amount = parseAmount(cAmount);
-    if (amount <= 0 || !cName.trim()) {
-      showToast('이름과 금액을 모두 입력해 주세요.');
-      return;
-    }
-    const newItem = {
-      id: `cer_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      date: cDate || getTodayStr(),
-      direction: cDirection,
-      eventType: cEventType,
-      amount,
-      affiliation: cAffiliation.trim() || '기타',
-      name: cName.trim(),
-      attended: cAttended,
-      memo: cMemo.trim(),
-      correctionNotes: [],
-      createdAt: new Date().toISOString(),
-    };
-    setCeremonies((prev) => [newItem, ...prev]);
-    setCAmount('');
-    setCAffiliation('');
-    setCName('');
-    setCMemo('');
-    showToast('경조사 내역이 영구 보관함에 저장되었습니다.');
-  };
-
-  const handleAddCorrectionNote = (id) => {
-    if (!noteInput.trim()) return;
-    const stamp = new Date().toLocaleDateString('ko-KR');
-    setCeremonies((prev) =>
-      prev.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              correctionNotes: [
-                ...(item.correctionNotes || []),
-                { text: noteInput.trim(), date: stamp },
-              ],
-            }
-          : item
-      )
+    const unsubTx = onSnapshot(
+      txQuery,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setTransactions(list);
+        setSyncStatus("synced");
+        setSyncError("");
+        try {
+          localStorage.setItem("my_ledger_tx_cache", JSON.stringify(list));
+        } catch {}
+      },
+      (err) => {
+        console.error("Transactions sync error:", err);
+        setSyncStatus("error");
+        setSyncError(err.message || "Firestore 연결 오류");
+        try {
+          const cached = JSON.parse(localStorage.getItem("my_ledger_tx_cache") || "[]");
+          if (cached.length) setTransactions(cached);
+        } catch {}
+      }
     );
-    setEditingNoteId(null);
-    setNoteInput('');
-    showToast('원본을 보존한 채 정정 메모가 추가되었습니다.');
+
+    const unsubCe = onSnapshot(
+      ceQuery,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setCeremonies(list);
+        try {
+          localStorage.setItem("my_ledger_ce_cache", JSON.stringify(list));
+        } catch {}
+      },
+      (err) => {
+        console.error("Ceremonies sync error:", err);
+        try {
+          const cached = JSON.parse(localStorage.getItem("my_ledger_ce_cache") || "[]");
+          if (cached.length) setCeremonies(cached);
+        } catch {}
+      }
+    );
+
+    return () => {
+      unsubTx();
+      unsubCe();
+    };
+  }, []);
+
+  // 수입/지출 탭 변경 시 기본 카테고리 자동 변경
+  useEffect(() => {
+    if (txType === "expense" && !EXPENSE_CATEGORIES.includes(txCategory)) {
+      setTxCategory(EXPENSE_CATEGORIES[0]);
+    } else if (txType === "income" && !INCOME_CATEGORIES.includes(txCategory)) {
+      setTxCategory(INCOME_CATEGORIES[0]);
+    }
+  }, [txType, txCategory]);
+
+  // 월 이동
+  const shiftMonth = (delta) => {
+    const [y, m] = selectedMonth.split("-").map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    setSelectedMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
   };
 
-  const monthTransactions = useMemo(() => {
-    return transactions
-      .filter((t) => getMonthKey(t.date) === selectedMonth)
-      .sort((a, b) => (a.date < b.date ? 1 : -1));
+  const monthLabel = useMemo(() => {
+    const [y, m] = selectedMonth.split("-");
+    return `${y}년 ${Number(m)}월`;
+  }, [selectedMonth]);
+
+  // 선택 월 내역 & 집계
+  const monthlyTxs = useMemo(
+    () => transactions.filter((t) => (t.date || "").startsWith(selectedMonth)),
+    [transactions, selectedMonth]
+  );
+
+  const filteredMonthlyTxs = useMemo(() => {
+    if (txFilter === "all") return monthlyTxs;
+    return monthlyTxs.filter((t) => t.type === txFilter);
+  }, [monthlyTxs, txFilter]);
+
+  const monthSummary = useMemo(() => {
+    const income = monthlyTxs
+      .filter((t) => t.type === "income")
+      .reduce((acc, t) => acc + Number(t.amount || 0), 0);
+    const expense = monthlyTxs
+      .filter((t) => t.type === "expense")
+      .reduce((acc, t) => acc + Number(t.amount || 0), 0);
+    const net = income - expense;
+    const rate = income > 0 ? Math.min(999, Math.round((expense / income) * 100)) : expense > 0 ? 100 : 0;
+    return { income, expense, net, rate };
+  }, [monthlyTxs]);
+
+  // 카테고리별 지출 비중
+  const categoryStats = useMemo(() => {
+    const map = {};
+    monthlyTxs
+      .filter((t) => t.type === "expense")
+      .forEach((t) => {
+        const key = t.category || "기타";
+        map[key] = (map[key] || 0) + Number(t.amount || 0);
+      });
+    const total = Object.values(map).reduce((a, b) => a + b, 0);
+    return Object.entries(map)
+      .map(([name, amount], idx) => ({
+        name,
+        amount,
+        pct: total > 0 ? Math.round((amount / total) * 100) : 0,
+        color: CHART_COLORS[idx % CHART_COLORS.length],
+      }))
+      .sort((a, b) => b.amount - a.amount);
+  }, [monthlyTxs]);
+
+  // 결제 수단별 지출
+  const methodStats = useMemo(() => {
+    const map = {};
+    PAYMENT_METHODS.forEach((m) => (map[m] = 0));
+    monthlyTxs
+      .filter((t) => t.type === "expense")
+      .forEach((t) => {
+        const key = t.method || "기타";
+        map[key] = (map[key] || 0) + Number(t.amount || 0);
+      });
+    return Object.entries(map).map(([name, amount]) => ({ name, amount }));
+  }, [monthlyTxs]);
+
+  // 최근 6개월 추이
+  const sixMonthTrend = useMemo(() => {
+    const [y, m] = selectedMonth.split("-").map(Number);
+    const arr = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(y, m - 1 - i, 1);
+      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      const list = transactions.filter((t) => (t.date || "").startsWith(ym));
+      const inc = list.filter((t) => t.type === "income").reduce((a, t) => a + Number(t.amount || 0), 0);
+      const exp = list.filter((t) => t.type === "expense").reduce((a, t) => a + Number(t.amount || 0), 0);
+      arr.push({ ym, label: `${d.getMonth() + 1}월`, income: inc, expense: exp });
+    }
+    return arr;
   }, [transactions, selectedMonth]);
 
-  const bannerSummary = useMemo(() => {
-    let income = 0;
-    let expense = 0;
-    monthTransactions.forEach((t) => {
-      if (t.type === 'income') income += t.amount;
-      else expense += t.amount;
+  // 경조사 필터 & 집계
+  const filteredCeremonies = useMemo(() => {
+    return ceremonies.filter((c) => {
+      if (ceFilterDir !== "all" && c.direction !== ceFilterDir) return false;
+      if (ceSearch.trim()) {
+        const q = ceSearch.trim().toLowerCase();
+        const hay = `${c.name || ""} ${c.relation || ""} ${c.type || ""} ${c.memo || ""}`.toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
     });
-    const balance = income - expense;
-    const spendRate = income > 0 ? Math.min(100, Math.round((expense / income) * 100)) : expense > 0 ? 100 : 0;
-    return { income, expense, balance, spendRate };
-  }, [monthTransactions]);
+  }, [ceremonies, ceFilterDir, ceSearch]);
 
-  const filteredMonthTransactions = useMemo(() => {
-    if (txFilter === 'all') return monthTransactions;
-    return monthTransactions.filter((t) => t.type === txFilter);
-  }, [monthTransactions, txFilter]);
-
-  const ceremonySummary = useMemo(() => {
-    let sent = 0;
-    let received = 0;
-    ceremonies.forEach((c) => {
-      if (c.direction === 'send') sent += c.amount;
-      else received += c.amount;
-    });
-    return { sent, received, net: received - sent, count: ceremonies.length };
+  const ceremonyTotals = useMemo(() => {
+    const sent = ceremonies
+      .filter((c) => c.direction === "sent")
+      .reduce((a, c) => a + Number(c.amount || 0), 0);
+    const received = ceremonies
+      .filter((c) => c.direction === "received")
+      .reduce((a, c) => a + Number(c.amount || 0), 0);
+    return { sent, received, diff: received - sent };
   }, [ceremonies]);
 
-  const filteredCeremonies = useMemo(() => {
-    const q = cSearch.trim().toLowerCase();
-    return [...ceremonies]
-      .sort((a, b) => (a.date < b.date ? 1 : -1))
-      .filter((c) => {
-        if (!q) return true;
-        return (
-          c.name.toLowerCase().includes(q) ||
-          c.affiliation.toLowerCase().includes(q) ||
-          c.eventType.toLowerCase().includes(q) ||
-          (c.memo || '').toLowerCase().includes(q)
-        );
-      });
-  }, [ceremonies, cSearch]);
-
-  const stats = useMemo(() => {
-    const baseTx = includeCeremonyInStats
-      ? monthTransactions
-      : monthTransactions.filter((t) => t.category !== '경조사');
-
-    let income = 0;
-    let expense = 0;
-    const categoryMap = {};
-    const paymentMap = {};
-
-    baseTx.forEach((t) => {
-      if (t.type === 'income') {
-        income += t.amount;
-      } else {
-        expense += t.amount;
-        categoryMap[t.category] = (categoryMap[t.category] || 0) + t.amount;
-        paymentMap[t.payment] = (paymentMap[t.payment] || 0) + t.amount;
-      }
-    });
-
-    const net = income - expense;
-    const savingRate = income > 0 ? Math.round((net / income) * 100) : 0;
-
-    const prevKey = shiftMonth(selectedMonth, -1);
-    const prevCatMap = {};
-    transactions
-      .filter(
-        (t) =>
-          getMonthKey(t.date) === prevKey &&
-          t.type === 'expense' &&
-          (includeCeremonyInStats || t.category !== '경조사')
-      )
-      .forEach((t) => {
-        prevCatMap[t.category] = (prevCatMap[t.category] || 0) + t.amount;
-      });
-
-    const categoryList = Object.entries(categoryMap)
-      .map(([category, amount]) => ({
-        category,
-        amount,
-        percent: expense > 0 ? Math.round((amount / expense) * 100) : 0,
-        diff: amount - (prevCatMap[category] || 0),
-      }))
-      .sort((a, b) => b.amount - a.amount);
-
-    const paymentList = Object.entries(paymentMap)
-      .map(([payment, amount]) => ({
-        payment,
-        amount,
-        percent: expense > 0 ? Math.round((amount / expense) * 100) : 0,
-      }))
-      .sort((a, b) => b.amount - a.amount);
-
-    const sixMonths = [];
-    for (let i = 5; i >= 0; i--) {
-      const mk = shiftMonth(selectedMonth, -i);
-      let mInc = 0;
-      let mExp = 0;
-      transactions
-        .filter(
-          (t) =>
-            getMonthKey(t.date) === mk &&
-            (includeCeremonyInStats || t.category !== '경조사')
-        )
-        .forEach((t) => {
-          if (t.type === 'income') mInc += t.amount;
-          else mExp += t.amount;
-        });
-      sixMonths.push({ monthKey: mk, income: mInc, expense: mExp });
+  // ---- Firestore 저장/수정/삭제 ----
+  const handleAddTx = async (e) => {
+    e.preventDefault();
+    const amt = Number(String(txAmount).replace(/[^0-9]/g, ""));
+    if (!amt || amt <= 0) {
+      alert("금액을 1원 이상 입력해 주세요.");
+      return;
     }
-
-    return { income, expense, net, savingRate, categoryList, paymentList, sixMonths };
-  }, [transactions, monthTransactions, selectedMonth, includeCeremonyInStats]);
-
-  const exportCeremoniesCSV = () => {
-    const header = '날짜,구분,항목,소속,이름,금액,직접참석,메모,정정메모\n';
-    const rows = ceremonies
-      .map((c) => {
-        const notes = (c.correctionNotes || []).map((n) => `[${n.date}] ${n.text}`).join(' / ');
-        return [
-          c.date,
-          c.direction === 'send' ? '보낸금액' : '받은금액',
-          c.eventType,
-          c.affiliation,
-          c.name,
-          c.amount,
-          c.attended ? '참석' : '미참석',
-          (c.memo || '').replace(/,/g, ' '),
-          notes.replace(/,/g, ' '),
-        ].join(',');
-      })
-      .join('\n');
-    downloadFile('\uFEFF' + header + rows, `경조사_영구보관_${getTodayStr()}.csv`, 'text/csv;charset=utf-8;');
-    showToast('경조사 CSV 백업 파일이 다운로드되었습니다.');
+    setIsSavingTx(true);
+    try {
+      await addDoc(collection(db, "transactions"), {
+        type: txType,
+        date: txDate,
+        amount: amt,
+        category: txCategory,
+        method: txType === "expense" ? txMethod : "계좌이체",
+        memo: txMemo.trim() || txCategory,
+        createdAt: serverTimestamp(),
+      });
+      setTxAmount("");
+      setTxMemo("");
+      setSelectedMonth(txDate.slice(0, 7));
+    } catch (err) {
+      alert(`저장 실패: ${err.message}`);
+    } finally {
+      setIsSavingTx(false);
+    }
   };
 
-  const exportCeremoniesJSON = () => {
-    downloadFile(
-      JSON.stringify(ceremonies, null, 2),
-      `경조사_영구보관_${getTodayStr()}.json`,
-      'application/json;charset=utf-8;'
-    );
-    showToast('경조사 JSON 백업 파일이 다운로드되었습니다.');
+  const handleDeleteTx = async (id) => {
+    if (!window.confirm("이 가계부 내역을 삭제할까요?")) return;
+    try {
+      await deleteDoc(doc(db, "transactions", id));
+    } catch (err) {
+      alert(`삭제 실패: ${err.message}`);
+    }
   };
 
-  const exportMonthlyCSV = () => {
-    const header = '날짜,유형,카테고리,결제수단,내용,금액\n';
-    const rows = monthTransactions
-      .map((t) =>
-        [
-          t.date,
-          t.type === 'income' ? '수입' : '지출',
-          t.category,
-          t.payment,
-          (t.description || '').replace(/,/g, ' '),
-          t.amount,
-        ].join(',')
-      )
-      .join('\n');
-    downloadFile('\uFEFF' + header + rows, `가계부_결산_${selectedMonth}.csv`, 'text/csv;charset=utf-8;');
-    showToast(`${formatMonthLabel(selectedMonth)} 결산 CSV가 다운로드되었습니다.`);
+  const handleAddCeremony = async (e) => {
+    e.preventDefault();
+    const amt = Number(String(ceAmount).replace(/[^0-9]/g, ""));
+    if (!ceName.trim()) {
+      alert("대상자 이름을 입력해 주세요.");
+      return;
+    }
+    if (!amt || amt <= 0) {
+      alert("금액을 1원 이상 입력해 주세요.");
+      return;
+    }
+    setIsSavingCe(true);
+    try {
+      await addDoc(collection(db, "ceremonies"), {
+        date: ceDate,
+        direction: ceDirection,
+        type: ceType,
+        name: ceName.trim(),
+        relation: ceRelation.trim(),
+        amount: amt,
+        memo: ceMemo.trim(),
+        correctionNotes: [],
+        createdAt: serverTimestamp(),
+      });
+      setCeName("");
+      setCeRelation("");
+      setCeAmount("");
+      setCeMemo("");
+    } catch (err) {
+      alert(`경조사 저장 실패: ${err.message}`);
+    } finally {
+      setIsSavingCe(false);
+    }
   };
 
-  const isSurplus = bannerSummary.balance > 0;
-  const isDeficit = bannerSummary.balance < 0;
-  const bannerClass = isSurplus
-    ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white'
-    : isDeficit
-    ? 'bg-gradient-to-r from-rose-600 to-orange-500 text-white'
-    : 'bg-slate-800 text-white';
+  const handleAddCorrectionNote = async (ceremony) => {
+    if (!noteInput.trim()) return;
+    try {
+      const existing = Array.isArray(ceremony.correctionNotes) ? ceremony.correctionNotes : [];
+      const newNote = {
+        text: noteInput.trim(),
+        date: new Date().toISOString().slice(0, 10),
+      };
+      await updateDoc(doc(db, "ceremonies", ceremony.id), {
+        correctionNotes: [...existing, newNote],
+      });
+      setEditingNoteId(null);
+      setNoteInput("");
+    } catch (err) {
+      alert(`정정 메모 저장 실패: ${err.message}`);
+    }
+  };
+
+  // CSV / JSON 백업 다운로드
+  const downloadJSON = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      transactions,
+      ceremonies,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `smart-ledger-backup-${getTodayStr()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadCeremonyCSV = () => {
+    const headers = ["날짜", "구분", "행사종류", "이름", "관계", "금액", "메모", "정정메모"];
+    const rows = ceremonies.map((c) => [
+      c.date || "",
+      c.direction === "sent" ? "보냄" : "받음",
+      c.type || "",
+      c.name || "",
+      c.relation || "",
+      c.amount || 0,
+      (c.memo || "").replace(/,/g, " "),
+      (c.correctionNotes || []).map((n) => `[${n.date}] ${n.text}`).join(" / ").replace(/,/g, " "),
+    ]);
+    const csv = "﻿" + [headers, ...rows].map((r) => r.join(",")).join("
+");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ceremony-history-${getTodayStr()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // 도넛 차트 SVG 계산
+  const donutSegments = useMemo(() => {
+    const total = categoryStats.reduce((a, b) => a + b.amount, 0);
+    if (total === 0) return [];
+    let cumulative = 0;
+    return categoryStats.map((cat) => {
+      const pct = (cat.amount / total) * 100;
+      const seg = { ...cat, dashArray: `${pct} ${100 - pct}`, dashOffset: -cumulative };
+      cumulative += pct;
+      return seg;
+    });
+  }, [categoryStats]);
+
+  const maxTrendValue = useMemo(() => {
+    let max = 100000;
+    sixMonthTrend.forEach((m) => {
+      if (m.income > max) max = m.income;
+      if (m.expense > max) max = m.expense;
+    });
+    return max;
+  }, [sixMonthTrend]);
+
+  const navItems = [
+    { id: "ledger", label: "가계부", icon: WalletIcon },
+    { id: "ceremony", label: "경조사 보관함", shortLabel: "경조사", icon: HeartIcon },
+    { id: "summary", label: "월별 결산", icon: PieIcon },
+  ];
+
+  const bannerBg =
+    monthSummary.net > 0
+      ? "bg-gradient-to-br from-emerald-900 to-teal-950"
+      : monthSummary.net < 0
+      ? "bg-gradient-to-br from-rose-900 to-slate-950"
+      : "bg-slate-900";
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col md:flex-row">
-      <aside className="hidden md:flex md:flex-col md:w-60 bg-white border-r border-slate-200 p-5 shrink-0">
-        <div className="flex items-center gap-2.5 mb-8">
-          <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
-            <Wallet size={20} />
+      {/* PC 좌측 사이드바 */}
+      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-white border-r border-slate-200 p-5">
+        <div className="flex items-center gap-3 mb-8">
+          <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
+            <WalletIcon className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="font-bold text-slate-900 text-base leading-tight">스마트 가계부</h1>
-            <p className="text-[11px] text-slate-400">영구 경조사 관리</p>
+            <h1 className="text-lg font-bold leading-tight">스마트 가계부</h1>
+            <p className="text-xs text-slate-500">영구 경조사 관리</p>
           </div>
         </div>
-        <nav className="flex flex-col gap-1.5">
-          {[
-            { id: 'ledger', label: '가계부', icon: Wallet },
-            { id: 'ceremony', label: '경조사 보관함', icon: HeartHandshake },
-            { id: 'stats', label: '월별 결산', icon: PieChart },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
+
+        <nav className="space-y-1.5 flex-1">
+          {navItems.map(({ id, label, icon: NavIcon }) => {
+            const active = activeTab === id;
             return (
               <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition ${
+                key={id}
+                onClick={() => setActiveTab(id)}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
                   active
-                    ? 'bg-blue-50 text-blue-600'
-                    : 'text-slate-600 hover:bg-slate-100'
+                    ? "bg-blue-50 text-blue-600"
+                    : "text-slate-600 hover:bg-slate-100"
                 }`}
               >
-                <Icon size={18} />
-                <span>{tab.label}</span>
+                <NavIcon className="w-5 h-5" />
+                {label}
               </button>
             );
           })}
         </nav>
-        <div className="mt-auto pt-6 border-t border-slate-100 text-[11px] text-slate-400 flex items-center gap-1.5">
-          <ShieldCheck size={14} className="text-emerald-500" />
-          <span>경조사 삭제 불가 보호 중</span>
+
+        {/* 실시간 동기화 상태 배지 */}
+        <div className="mt-auto pt-4 border-t border-slate-100 space-y-2">
+          <div
+            className={`flex items-center gap-2 text-xs font-medium px-3 py-2 rounded-lg ${
+              syncStatus === "synced"
+                ? "bg-emerald-50 text-emerald-700"
+                : syncStatus === "error"
+                ? "bg-rose-50 text-rose-700"
+                : "bg-amber-50 text-amber-700"
+            }`}
+          >
+            <CloudIcon className="w-4 h-4 shrink-0" />
+            <span>
+              {syncStatus === "synced"
+                ? "실시간 동기화 중"
+                : syncStatus === "error"
+                ? "동기화 오류"
+                : "클라우드 연결 중..."}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 px-1">
+            <ShieldIcon className="w-3.5 h-3.5 text-emerald-600" />
+            <span>경조사 삭제 불가 보호 중</span>
+          </div>
         </div>
       </aside>
 
-      <main className="flex-1 w-full max-w-3xl mx-auto px-4 pt-4 pb-24 md:py-6 md:px-8">
-        <section className={`rounded-2xl p-5 shadow-md mb-5 transition-colors ${bannerClass}`}>
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-1.5 bg-white/15 rounded-full px-2 py-1">
-              <button
-                onClick={() => setSelectedMonth((m) => shiftMonth(m, -1))}
-                className="p-1 hover:bg-white/20 rounded-full transition"
-                aria-label="이전 달"
-              >
-                <ChevronLeft size={16} />
-              </button>
-              <span className="text-sm font-bold px-2">{formatMonthLabel(selectedMonth)}</span>
-              <button
-                onClick={() => setSelectedMonth((m) => shiftMonth(m, 1))}
-                className="p-1 hover:bg-white/20 rounded-full transition"
-                aria-label="다음 달"
-              >
-                <ChevronRight size={16} />
-              </button>
-            </div>
-            <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full bg-white/20">
-              {isSurplus ? (
-                <>
-                  <TrendingUp size={13} /> 흑자
-                </>
-              ) : isDeficit ? (
-                <>
-                  <TrendingDown size={13} /> 적자
-                </>
-              ) : (
-                <>
-                  <Minus size={13} /> 수지균형
-                </>
-              )}
-            </span>
+      {/* 모바일 상단 헤더 */}
+      <header className="md:hidden sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center">
+            <WalletIcon className="w-4 h-4" />
           </div>
-
-          <div className="mb-3">
-            <p className="text-xs text-white/80 mb-0.5">당월 수지 합산 (수입 - 지출)</p>
-            <p className="text-3xl font-extrabold tracking-tight">
-              {isSurplus ? '+' : ''}
-              {formatKRW(bannerSummary.balance)}원
-            </p>
+          <div>
+            <h1 className="text-base font-bold leading-tight">스마트 가계부</h1>
+            <p className="text-[11px] text-slate-500 leading-none">영구 경조사 관리</p>
           </div>
+        </div>
+        <div
+          className={`flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full ${
+            syncStatus === "synced"
+              ? "bg-emerald-50 text-emerald-700"
+              : syncStatus === "error"
+              ? "bg-rose-50 text-rose-700"
+              : "bg-amber-50 text-amber-700"
+          }`}
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              syncStatus === "synced"
+                ? "bg-emerald-500"
+                : syncStatus === "error"
+                ? "bg-rose-500"
+                : "bg-amber-500 animate-pulse"
+            }`}
+          />
+          {syncStatus === "synced" ? "동기화" : syncStatus === "error" ? "오류" : "연결중"}
+        </div>
+      </header>
 
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-xs font-medium text-white/90">
-              <span>수입 {formatKRW(bannerSummary.income)}원</span>
-              <span>지출 {formatKRW(bannerSummary.expense)}원 ({bannerSummary.spendRate}%)</span>
-            </div>
-            <div className="w-full h-2 bg-white/25 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-white rounded-full transition-all duration-300"
-                style={{ width: `${bannerSummary.spendRate}%` }}
-              />
-            </div>
+      {/* 메인 콘텐츠 영역 */}
+      <main className="flex-1 md:ml-64 p-4 md:p-8 pb-24 md:pb-10 max-w-4xl w-full mx-auto space-y-5">
+        {syncStatus === "error" && (
+          <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl p-3 text-xs">
+            <strong>Firebase 연결 확인 필요:</strong> {syncError} (Firestore 규칙 또는 네트워크 상태를 확인해 주세요.)
           </div>
-        </section>
+        )}
 
-        {activeTab === 'ledger' && (
-          <div className="space-y-5">
-            <form
-              onSubmit={handleAddTransaction}
-              className="bg-white rounded-2xl p-5 shadow-sm border border-slate-100 space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold text-slate-900">내역 간편 입력</h2>
-                <div className="inline-flex bg-slate-100 p-1 rounded-xl">
+        {/* ==================== 탭 1: 가계부 ==================== */}
+        {activeTab === "ledger" && (
+          <>
+            {/* 상단 당월 수지 배너 */}
+            <section className={`${bannerBg} text-white rounded-2xl p-5 shadow-md`}>
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2 bg-white/10 rounded-full px-2 py-1">
+                  <button
+                    onClick={() => shiftMonth(-1)}
+                    className="p-1 hover:bg-white/15 rounded-full"
+                    aria-label="이전 달"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span className="text-sm font-bold min-w-[82px] text-center">{monthLabel}</span>
+                  <button
+                    onClick={() => shiftMonth(1)}
+                    className="p-1 hover:bg-white/15 rounded-full"
+                    aria-label="다음 달"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-white/15">
+                  {monthSummary.net > 0
+                    ? "+ 흑자"
+                    : monthSummary.net < 0
+                    ? "- 적자"
+                    : "— 수지균형"}
+                </span>
+              </div>
+
+              <p className="text-xs text-white/70 mb-1">당월 수지 합산 (수입 - 지출)</p>
+              <p className="text-3xl font-extrabold tracking-tight mb-4">
+                {monthSummary.net > 0 ? "+" : ""}
+                {formatKRW(monthSummary.net)}
+              </p>
+
+              <div className="flex items-center justify-between text-xs text-white/85 mb-1.5">
+                <span>수입 {formatKRW(monthSummary.income)}</span>
+                <span>
+                  지출 {formatKRW(monthSummary.expense)} ({monthSummary.rate}%)
+                </span>
+              </div>
+              <div className="w-full h-2 bg-white/20 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    monthSummary.rate > 100 ? "bg-rose-400" : "bg-blue-400"
+                  }`}
+                  style={{ width: `${Math.min(100, monthSummary.rate)}%` }}
+                />
+              </div>
+            </section>
+
+            {/* 내역 간편 입력 */}
+            <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-base font-bold">내역 간편 입력</h2>
+                <div className="inline-flex bg-slate-100 p-1 rounded-lg">
                   <button
                     type="button"
-                    onClick={() => handleTxTypeChange('expense')}
-                    className={`px-4 py-1.5 rounded-lg text-xs font-bold transition ${
-                      txType === 'expense'
-                        ? 'bg-rose-500 text-white shadow-sm'
-                        : 'text-slate-600'
+                    onClick={() => setTxType("expense")}
+                    className={`px-3.5 py-1 text-xs font-bold rounded-md transition ${
+                      txType === "expense"
+                        ? "bg-rose-500 text-white shadow-sm"
+                        : "text-slate-600"
                     }`}
                   >
                     지출
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleTxTypeChange('income')}
-                    className={`px-4 py-1.5 rounded-lg text-xs font-bold transition ${
-                      txType === 'income'
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'text-slate-600'
+                    onClick={() => setTxType("income")}
+                    className={`px-3.5 py-1 text-xs font-bold rounded-md transition ${
+                      txType === "income"
+                        ? "bg-emerald-600 text-white shadow-sm"
+                        : "text-slate-600"
                     }`}
                   >
                     수입
@@ -628,104 +721,118 @@ export default function LedgerApp() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">날짜</label>
-                  <input
-                    type="date"
-                    value={txDate}
-                    onChange={(e) => setTxDate(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">금액 (원)</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    placeholder="0"
-                    value={txAmount ? formatKRW(parseAmount(txAmount)) : ''}
-                    onChange={(e) => setTxAmount(e.target.value.replace(/[^0-9]/g, ''))}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-right focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">카테고리</label>
-                  <select
-                    value={txCategory}
-                    onChange={(e) => setTxCategory(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    {(txType === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES).map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">결제 방법</label>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {PAYMENT_METHODS.map((pm) => {
-                      const active = txPayment === pm.id;
-                      return (
-                        <button
-                          key={pm.id}
-                          type="button"
-                          onClick={() => setTxPayment(pm.id)}
-                          className={`py-2 rounded-lg text-[11px] font-semibold border transition ${
-                            active
-                              ? 'bg-blue-600 text-white border-blue-600'
-                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                          }`}
-                        >
-                          {pm.label}
-                        </button>
-                      );
-                    })}
+              <form onSubmit={handleAddTx} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1">날짜</label>
+                    <input
+                      type="date"
+                      value={txDate}
+                      onChange={(e) => setTxDate(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1">
+                      금액 (원)
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      placeholder="0"
+                      value={txAmount}
+                      onChange={(e) => setTxAmount(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm text-right font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      required
+                    />
                   </div>
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 mb-1">내용</label>
-                <input
-                  type="text"
-                  placeholder="예: 점심 식사, 커피, 월급 등"
-                  value={txDesc}
-                  onChange={(e) => setTxDesc(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1">
+                      카테고리
+                    </label>
+                    <select
+                      value={txCategory}
+                      onChange={(e) => setTxCategory(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      {(txType === "expense" ? EXPENSE_CATEGORIES : INCOME_CATEGORIES).map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              <button
-                type="submit"
-                className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm transition"
-              >
-                <Plus size={18} />
-                <span>{txType === 'income' ? '수입 추가' : '지출 추가'}</span>
-              </button>
-            </form>
+                  {txType === "expense" && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-500 mb-1">
+                        결제 방법
+                      </label>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {PAYMENT_METHODS.map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setTxMethod(m)}
+                            className={`py-2.5 text-xs font-semibold rounded-xl border transition ${
+                              txMethod === m
+                                ? "bg-blue-600 text-white border-blue-600"
+                                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
 
-            <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-100">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">내용</label>
+                  <input
+                    type="text"
+                    placeholder="예: 점심 식사, 커피, 월급 등"
+                    value={txMemo}
+                    onChange={(e) => setTxMemo(e.target.value)}
+                    className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSavingTx}
+                  className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white font-bold text-sm flex items-center justify-center gap-1.5 transition shadow-sm"
+                >
+                  <PlusIcon className="w-4 h-4" />
+                  {isSavingTx ? "저장 중..." : txType === "expense" ? "지출 추가" : "수입 추가"}
+                </button>
+              </form>
+            </section>
+
+            {/* 월별 내역 목록 */}
+            <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
               <div className="flex items-center justify-between mb-4">
-                <h2 className="text-base font-bold text-slate-900">
-                  {formatMonthLabel(selectedMonth)} 내역 ({filteredMonthTransactions.length}건)
+                <h2 className="text-base font-bold">
+                  {monthLabel} 내역 ({filteredMonthlyTxs.length}건)
                 </h2>
-                <div className="flex gap-1 bg-slate-100 p-1 rounded-lg text-xs font-semibold">
+                <div className="inline-flex bg-slate-100 p-1 rounded-lg">
                   {[
-                    { id: 'all', label: '전체' },
-                    { id: 'expense', label: '지출' },
-                    { id: 'income', label: '수입' },
+                    { id: "all", label: "전체" },
+                    { id: "expense", label: "지출" },
+                    { id: "income", label: "수입" },
                   ].map((f) => (
                     <button
                       key={f.id}
                       onClick={() => setTxFilter(f.id)}
-                      className={`px-2.5 py-1 rounded-md transition ${
-                        txFilter === f.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                      className={`px-2.5 py-1 text-xs font-semibold rounded-md transition ${
+                        txFilter === f.id
+                          ? "bg-white text-slate-900 shadow-sm"
+                          : "text-slate-500"
                       }`}
                     >
                       {f.label}
@@ -734,42 +841,49 @@ export default function LedgerApp() {
                 </div>
               </div>
 
-              {filteredMonthTransactions.length === 0 ? (
-                <div className="py-10 text-center text-sm text-slate-400">
+              {filteredMonthlyTxs.length === 0 ? (
+                <div className="text-center py-10 text-sm text-slate-400">
                   등록된 내역이 없습니다. 위에서 첫 내역을 입력해 보세요!
                 </div>
               ) : (
                 <ul className="divide-y divide-slate-100">
-                  {filteredMonthTransactions.map((item) => (
-                    <li key={item.id} className="py-3 flex items-center justify-between gap-3">
+                  {filteredMonthlyTxs.map((t) => (
+                    <li key={t.id} className="py-3 flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-slate-800 truncate">
-                            {item.description}
+                        <div className="flex items-center gap-2 mb-0.5">
+                          <span
+                            className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                              t.type === "income"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-rose-50 text-rose-700"
+                            }`}
+                          >
+                            {t.category}
                           </span>
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 shrink-0">
-                            {item.category}
-                          </span>
+                          {t.type === "expense" && (
+                            <span className="text-[11px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                              {t.method}
+                            </span>
+                          )}
+                          <span className="text-xs text-slate-400">{t.date}</span>
                         </div>
-                        <div className="text-xs text-slate-400 mt-0.5">
-                          {item.date} · {item.payment}
-                        </div>
+                        <p className="text-sm font-medium text-slate-800 truncate">{t.memo}</p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <span
-                          className={`text-sm font-extrabold ${
-                            item.type === 'income' ? 'text-blue-600' : 'text-rose-500'
+                          className={`text-sm font-bold ${
+                            t.type === "income" ? "text-emerald-600" : "text-slate-900"
                           }`}
                         >
-                          {item.type === 'income' ? '+' : '-'}
-                          {formatKRW(item.amount)}원
+                          {t.type === "income" ? "+" : "-"}
+                          {formatKRW(t.amount)}
                         </span>
                         <button
-                          onClick={() => handleDeleteTransaction(item.id)}
-                          className="p-1.5 text-slate-300 hover:text-rose-500 rounded-lg transition"
-                          title="삭제"
+                          onClick={() => handleDeleteTx(t.id)}
+                          className="p-1.5 text-slate-300 hover:text-rose-500 rounded-lg hover:bg-rose-50 transition"
+                          aria-label="삭제"
                         >
-                          <Trash2 size={15} />
+                          <TrashIcon className="w-4 h-4" />
                         </button>
                       </div>
                     </li>
@@ -777,193 +891,214 @@ export default function LedgerApp() {
                 </ul>
               )}
             </section>
-          </div>
+          </>
         )}
 
-        {activeTab === 'ceremony' && (
-          <div className="space-y-5">
-            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-2.5">
-                <div className="p-2 bg-amber-100 text-amber-700 rounded-xl shrink-0">
-                  <Lock size={18} />
+        {/* ==================== 탭 2: 경조사 보관함 (삭제 불가) ==================== */}
+        {activeTab === "ceremony" && (
+          <>
+            <section className="bg-gradient-to-br from-slate-900 to-indigo-950 text-white rounded-2xl p-5 shadow-md">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <ShieldIcon className="w-5 h-5 text-emerald-400" />
+                  <span className="text-sm font-bold">영구 경조사 보관함</span>
                 </div>
-                <div>
-                  <h2 className="text-sm font-bold text-amber-900">영구 보관 잠금 활성 (삭제 불가)</h2>
-                  <p className="text-xs text-amber-700 mt-0.5">
-                    경조사 히스토리는 어떠한 경우에도 삭제되지 않습니다. 수정이 필요하면 원본을 보존한 채 정정 메모를 추가하세요.
+                <span className="text-[11px] bg-emerald-500/20 text-emerald-300 font-semibold px-2.5 py-1 rounded-full">
+                  삭제 불가 보호 중
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-3 mt-4">
+                <div className="bg-white/10 rounded-xl p-3">
+                  <p className="text-[11px] text-white/70 mb-1">보낸 금액</p>
+                  <p className="text-sm sm:text-base font-bold text-rose-300">
+                    {formatKRW(ceremonyTotals.sent)}
+                  </p>
+                </div>
+                <div className="bg-white/10 rounded-xl p-3">
+                  <p className="text-[11px] text-white/70 mb-1">받은 금액</p>
+                  <p className="text-sm sm:text-base font-bold text-emerald-300">
+                    {formatKRW(ceremonyTotals.received)}
+                  </p>
+                </div>
+                <div className="bg-white/10 rounded-xl p-3">
+                  <p className="text-[11px] text-white/70 mb-1">누적 차액</p>
+                  <p className="text-sm sm:text-base font-bold">
+                    {ceremonyTotals.diff > 0 ? "+" : ""}
+                    {formatKRW(ceremonyTotals.diff)}
                   </p>
                 </div>
               </div>
-              <div className="flex gap-2 shrink-0">
-                <button
-                  onClick={exportCeremoniesCSV}
-                  className="inline-flex items-center gap-1 px-3 py-2 bg-white border border-amber-200 rounded-xl text-xs font-bold text-amber-900 hover:bg-amber-100 transition"
-                >
-                  <Download size={14} /> CSV 백업
-                </button>
-                <button
-                  onClick={exportCeremoniesJSON}
-                  className="inline-flex items-center gap-1 px-3 py-2 bg-white border border-amber-200 rounded-xl text-xs font-bold text-amber-900 hover:bg-amber-100 transition"
-                >
-                  <Download size={14} /> JSON
-                </button>
-              </div>
-            </div>
+            </section>
 
-            <div className="grid grid-cols-3 gap-3">
-              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
-                <p className="text-[11px] font-semibold text-slate-400">보낸 총액</p>
-                <p className="text-base sm:text-lg font-extrabold text-rose-500 mt-1">
-                  {formatKRW(ceremonySummary.sent)}원
-                </p>
-              </div>
-              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
-                <p className="text-[11px] font-semibold text-slate-400">받은 총액</p>
-                <p className="text-base sm:text-lg font-extrabold text-blue-600 mt-1">
-                  {formatKRW(ceremonySummary.received)}원
-                </p>
-              </div>
-              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
-                <p className="text-[11px] font-semibold text-slate-400">누적 건수</p>
-                <p className="text-base sm:text-lg font-extrabold text-slate-800 mt-1">
-                  {ceremonySummary.count}건
-                </p>
-              </div>
-            </div>
-
-            <form
-              onSubmit={handleAddCeremony}
-              className="bg-white rounded-2xl p-5 shadow-sm border border-slate-100 space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold text-slate-900">경조사 기록 추가</h3>
-                <div className="inline-flex bg-slate-100 p-1 rounded-xl">
+            {/* 경조사 등록 폼 */}
+            <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-base font-bold">경조사 기록 추가</h2>
+                <div className="inline-flex bg-slate-100 p-1 rounded-lg">
                   <button
                     type="button"
-                    onClick={() => setCDirection('send')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                      cDirection === 'send' ? 'bg-rose-500 text-white shadow-sm' : 'text-slate-600'
+                    onClick={() => setCeDirection("sent")}
+                    className={`px-3 py-1 text-xs font-bold rounded-md transition ${
+                      ceDirection === "sent"
+                        ? "bg-rose-500 text-white shadow-sm"
+                        : "text-slate-600"
                     }`}
                   >
-                    보낸 금액
+                    보냄
                   </button>
                   <button
                     type="button"
-                    onClick={() => setCDirection('receive')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                      cDirection === 'receive' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600'
+                    onClick={() => setCeDirection("received")}
+                    className={`px-3 py-1 text-xs font-bold rounded-md transition ${
+                      ceDirection === "received"
+                        ? "bg-emerald-600 text-white shadow-sm"
+                        : "text-slate-600"
                     }`}
                   >
-                    받은 금액
+                    받음
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <form onSubmit={handleAddCeremony} className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1">날짜</label>
+                    <input
+                      type="date"
+                      value={ceDate}
+                      onChange={(e) => setCeDate(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1">
+                      행사 종류
+                    </label>
+                    <select
+                      value={ceType}
+                      onChange={(e) => setCeType(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white"
+                    >
+                      {CEREMONY_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1">
+                      대상자 이름
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="예: 홍길동"
+                      value={ceName}
+                      onChange={(e) => setCeName(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1">관계</label>
+                    <input
+                      type="text"
+                      placeholder="예: 회사 동료, 대학 동기"
+                      value={ceRelation}
+                      onChange={(e) => setCeRelation(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1">
+                      금액 (원)
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      placeholder="100000"
+                      value={ceAmount}
+                      onChange={(e) => setCeAmount(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm text-right font-semibold"
+                      required
+                    />
+                  </div>
+                </div>
+
                 <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">날짜</label>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">메모</label>
                   <input
-                    type="date"
-                    value={cDate}
-                    onChange={(e) => setCDate(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    type="text"
+                    placeholder="예: 본인 참석, 계좌이체 송금 등"
+                    value={ceMemo}
+                    onChange={(e) => setCeMemo(e.target.value)}
+                    className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">항목</label>
-                  <select
-                    value={cEventType}
-                    onChange={(e) => setCEventType(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+
+                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  안내: 경조사 기록은 영구 보관을 위해 <strong>삭제가 불가능</strong>합니다. 오입력 시 저장 후 <strong>정정 메모</strong>를 남겨 관리하세요.
+                </p>
+
+                <button
+                  type="submit"
+                  disabled={isSavingCe}
+                  className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 text-white font-bold text-sm flex items-center justify-center gap-1.5 transition"
+                >
+                  <PlusIcon className="w-4 h-4" />
+                  {isSavingCe ? "저장 중..." : "영구 경조사 기록 저장"}
+                </button>
+              </form>
+            </section>
+
+            {/* 백업 및 검색 */}
+            <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <h2 className="text-base font-bold">
+                  영구 보관 내역 ({filteredCeremonies.length}건)
+                </h2>
+                <div className="flex gap-2">
+                  <button
+                    onClick={downloadCeremonyCSV}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50"
                   >
-                    {['결혼식', '장례식', '돌잔치', '칠순/팔순', '출산', '승진/개업', '기타'].map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
+                    <DownloadIcon className="w-3.5 h-3.5" /> CSV 백업
+                  </button>
+                  <button
+                    onClick={downloadJSON}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50"
+                  >
+                    <DownloadIcon className="w-3.5 h-3.5" /> 전체 JSON
+                  </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">소속</label>
-                  <input
-                    type="text"
-                    placeholder="예: 회사, 동창, 친척"
-                    value={cAffiliation}
-                    onChange={(e) => setCAffiliation(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">이름</label>
-                  <input
-                    type="text"
-                    placeholder="이름 입력"
-                    value={cName}
-                    onChange={(e) => setCName(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">금액 (원)</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    placeholder="100,000"
-                    value={cAmount ? formatKRW(parseAmount(cAmount)) : ''}
-                    onChange={(e) => setCAmount(e.target.value.replace(/[^0-9]/g, ''))}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-right focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 cursor-pointer shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={cAttended}
-                    onChange={(e) => setCAttended(e.target.checked)}
-                    className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500"
-                  />
-                  직접 참석함
-                </label>
+              <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="메모 (장소, 관계 등 선택 사항)"
-                  value={cMemo}
-                  onChange={(e) => setCMemo(e.target.value)}
-                  className="flex-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="이름, 관계, 행사 종류 검색..."
+                  value={ceSearch}
+                  onChange={(e) => setCeSearch(e.target.value)}
+                  className="flex-1 px-3.5 py-2 border border-slate-200 rounded-xl text-sm"
                 />
-              </div>
-
-              <button
-                type="submit"
-                className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm flex items-center justify-center gap-1.5 transition"
-              >
-                <Lock size={15} />
-                <span>영구 보관함에 저장</span>
-              </button>
-            </form>
-
-            <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-100">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-                <h3 className="text-base font-bold text-slate-900">전체 경조사 히스토리</h3>
-                <div className="relative">
-                  <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    placeholder="이름, 소속 검색..."
-                    value={cSearch}
-                    onChange={(e) => setCSearch(e.target.value)}
-                    className="pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 w-full sm:w-52"
-                  />
-                </div>
+                <select
+                  value={ceFilterDir}
+                  onChange={(e) => setCeFilterDir(e.target.value)}
+                  className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold bg-white"
+                >
+                  <option value="all">전체</option>
+                  <option value="sent">보냄</option>
+                  <option value="received">받음</option>
+                </select>
               </div>
 
               {filteredCeremonies.length === 0 ? (
-                <div className="py-10 text-center text-sm text-slate-400">
+                <div className="text-center py-10 text-sm text-slate-400">
                   보관된 경조사 내역이 없습니다.
                 </div>
               ) : (
@@ -971,271 +1106,280 @@ export default function LedgerApp() {
                   {filteredCeremonies.map((c) => (
                     <li
                       key={c.id}
-                      className="p-4 rounded-xl border border-slate-100 bg-slate-50/70"
+                      className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 space-y-2"
                     >
-                      <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start justify-between gap-2">
                         <div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-bold text-slate-900 text-sm">{c.name}</span>
-                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">
-                              {c.affiliation}
-                            </span>
-                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">
-                              {c.eventType}
-                            </span>
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span
-                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                                c.attended
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-slate-200 text-slate-600'
+                              className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                                c.direction === "sent"
+                                  ? "bg-rose-100 text-rose-700"
+                                  : "bg-emerald-100 text-emerald-700"
                               }`}
                             >
-                              {c.attended ? '직접 참석' : '미참석'}
+                              {c.direction === "sent" ? "보냄" : "받음"}
                             </span>
+                            <span className="text-[11px] font-semibold bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full">
+                              {c.type}
+                            </span>
+                            <span className="text-xs text-slate-400">{c.date}</span>
                           </div>
-                          <p className="text-xs text-slate-500 mt-1">
-                            {c.date}
-                            {c.memo ? ` · ${c.memo}` : ''}
+                          <p className="text-sm font-bold text-slate-900 mt-1.5">
+                            {c.name}{" "}
+                            {c.relation && (
+                              <span className="text-xs font-normal text-slate-500">
+                                ({c.relation})
+                              </span>
+                            )}
                           </p>
+                          {c.memo && <p className="text-xs text-slate-600 mt-0.5">{c.memo}</p>}
                         </div>
-                        <div className="text-right shrink-0">
-                          <p
-                            className={`text-sm font-extrabold ${
-                              c.direction === 'receive' ? 'text-blue-600' : 'text-rose-500'
-                            }`}
-                          >
-                            {c.direction === 'receive' ? '+' : '-'}
-                            {formatKRW(c.amount)}원
-                          </p>
-                          <p className="text-[10px] text-slate-400">
-                            {c.direction === 'receive' ? '받음' : '보냄'}
-                          </p>
-                        </div>
+                        <span className="text-base font-extrabold text-slate-900 shrink-0">
+                          {formatKRW(c.amount)}
+                        </span>
                       </div>
 
-                      {(c.correctionNotes || []).length > 0 && (
-                        <div className="mt-2.5 pt-2.5 border-t border-slate-200/70 space-y-1">
+                      {/* 정정 메모 목록 */}
+                      {Array.isArray(c.correctionNotes) && c.correctionNotes.length > 0 && (
+                        <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 space-y-1">
                           {c.correctionNotes.map((n, idx) => (
-                            <p key={idx} className="text-xs text-amber-800 flex items-start gap-1">
-                              <FileText size={12} className="mt-0.5 shrink-0" />
-                              <span>
-                                <strong>정정({n.date}):</strong> {n.text}
-                              </span>
+                            <p key={idx} className="text-[11px] text-amber-900">
+                              <span className="font-semibold">[정정 {n.date}]</span> {n.text}
                             </p>
                           ))}
                         </div>
                       )}
 
-                      <div className="mt-2.5 flex justify-end">
-                        {editingNoteId === c.id ? (
-                          <div className="flex items-center gap-1.5 w-full">
-                            <input
-                              type="text"
-                              placeholder="정정 내용 입력 (원본은 유지됩니다)"
-                              value={noteInput}
-                              onChange={(e) => setNoteInput(e.target.value)}
-                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
-                            />
-                            <button
-                              onClick={() => handleAddCorrectionNote(c.id)}
-                              className="p-1.5 bg-blue-600 text-white rounded-lg"
-                              title="저장"
-                            >
-                              <Check size={14} />
-                            </button>
-                            <button
-                              onClick={() => {
-                                setEditingNoteId(null);
-                                setNoteInput('');
-                              }}
-                              className="p-1.5 bg-slate-200 text-slate-600 rounded-lg"
-                              title="취소"
-                            >
-                              <X size={14} />
-                            </button>
-                          </div>
-                        ) : (
+                      {/* 정정 메모 추가 UI */}
+                      {editingNoteId === c.id ? (
+                        <div className="flex gap-2 pt-1">
+                          <input
+                            type="text"
+                            placeholder="정정 사유나 보완 내용을 입력"
+                            value={noteInput}
+                            onChange={(e) => setNoteInput(e.target.value)}
+                            className="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"
+                          />
+                          <button
+                            onClick={() => handleAddCorrectionNote(c)}
+                            className="px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-lg"
+                          >
+                            저장
+                          </button>
+                          <button
+                            onClick={() => {
+                              setEditingNoteId(null);
+                              setNoteInput("");
+                            }}
+                            className="px-2.5 py-1.5 text-slate-500 text-xs font-semibold"
+                          >
+                            취소
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between pt-1">
+                          <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                            <ShieldIcon className="w-3 h-3 text-emerald-500" /> 영구 보관
+                          </span>
                           <button
                             onClick={() => {
                               setEditingNoteId(c.id);
-                              setNoteInput('');
+                              setNoteInput("");
                             }}
-                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-blue-600"
+                            className="text-[11px] font-semibold text-indigo-600 hover:underline"
                           >
-                            <Edit3 size={12} /> 정정 메모 추가
+                            + 정정 메모 추가
                           </button>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>
               )}
             </section>
-          </div>
+          </>
         )}
 
-        {activeTab === 'stats' && (
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 bg-white px-3.5 py-2 rounded-xl border border-slate-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={includeCeremonyInStats}
-                  onChange={(e) => setIncludeCeremonyInStats(e.target.checked)}
-                  className="rounded text-blue-600"
-                />
-                통계에 경조사 항목 포함
-              </label>
-              <button
-                onClick={exportMonthlyCSV}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-50"
-              >
-                <Download size={14} /> {formatMonthLabel(selectedMonth)} CSV 저장
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
-                <p className="text-[11px] font-semibold text-slate-400">총 수입</p>
-                <p className="text-base font-extrabold text-blue-600 mt-1">
-                  {formatKRW(stats.income)}원
-                </p>
-              </div>
-              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
-                <p className="text-[11px] font-semibold text-slate-400">총 지출</p>
-                <p className="text-base font-extrabold text-rose-500 mt-1">
-                  {formatKRW(stats.expense)}원
-                </p>
-              </div>
-              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
-                <p className="text-[11px] font-semibold text-slate-400">순수익</p>
-                <p
-                  className={`text-base font-extrabold mt-1 ${
-                    stats.net >= 0 ? 'text-emerald-600' : 'text-rose-500'
-                  }`}
+        {/* ==================== 탭 3: 월별 결산 ==================== */}
+        {activeTab === "summary" && (
+          <>
+            <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => shiftMonth(-1)}
+                  className="p-2 hover:bg-slate-100 rounded-xl"
                 >
-                  {stats.net > 0 ? '+' : ''}
-                  {formatKRW(stats.net)}원
-                </p>
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <h2 className="text-lg font-bold min-w-[100px] text-center">{monthLabel} 결산</h2>
+                <button
+                  onClick={() => shiftMonth(1)}
+                  className="p-2 hover:bg-slate-100 rounded-xl"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
               </div>
-              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
-                <p className="text-[11px] font-semibold text-slate-400">저축률</p>
-                <p className="text-base font-extrabold text-slate-800 mt-1">{stats.savingRate}%</p>
-              </div>
-            </div>
-
-            <section className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm">
-              <h3 className="text-base font-bold text-slate-900 mb-4">카테고리별 지출 현황</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-center">
-                <SimpleDonutChart data={stats.categoryList} total={stats.expense} />
-                <ul className="space-y-2.5">
-                  {stats.categoryList.length === 0 ? (
-                    <li className="text-sm text-slate-400">표시할 지출 항목이 없습니다.</li>
-                  ) : (
-                    stats.categoryList.map((item, idx) => (
-                      <li key={item.category} className="flex items-center justify-between text-sm">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className="w-3 h-3 rounded-full shrink-0"
-                            style={{ backgroundColor: DONUT_COLORS[idx % DONUT_COLORS.length] }}
-                          />
-                          <span className="font-semibold text-slate-700">{item.category}</span>
-                          <span className="text-xs text-slate-400">{item.percent}%</span>
-                        </div>
-                        <div className="text-right">
-                          <span className="font-bold text-slate-900">
-                            {formatKRW(item.amount)}원
-                          </span>
-                          {item.diff !== 0 && (
-                            <span
-                              className={`block text-[10px] font-semibold ${
-                                item.diff > 0 ? 'text-rose-500' : 'text-emerald-600'
-                              }`}
-                            >
-                              전월 대비 {item.diff > 0 ? '+' : ''}
-                              {formatKRW(item.diff)}원
-                            </span>
-                          )}
-                        </div>
-                      </li>
-                    ))
-                  )}
-                </ul>
-              </div>
+              <button
+                onClick={downloadJSON}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50"
+              >
+                <DownloadIcon className="w-3.5 h-3.5" /> 전체 백업
+              </button>
             </section>
 
-            <section className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm">
-              <h3 className="text-base font-bold text-slate-900 mb-4">결제 방법별 지출 비중</h3>
-              {stats.paymentList.length === 0 ? (
-                <p className="text-sm text-slate-400">지출 데이터가 없습니다.</p>
+            {/* 핵심 지표 카드 */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                <p className="text-xs text-slate-500 mb-1">총 수입</p>
+                <p className="text-xl font-extrabold text-emerald-600">
+                  {formatKRW(monthSummary.income)}
+                </p>
+              </div>
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                <p className="text-xs text-slate-500 mb-1">총 지출</p>
+                <p className="text-xl font-extrabold text-rose-600">
+                  {formatKRW(monthSummary.expense)}
+                </p>
+              </div>
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                <p className="text-xs text-slate-500 mb-1">순수익 (지출률 {monthSummary.rate}%)</p>
+                <p
+                  className={`text-xl font-extrabold ${
+                    monthSummary.net >= 0 ? "text-blue-600" : "text-rose-600"
+                  }`}
+                >
+                  {monthSummary.net > 0 ? "+" : ""}
+                  {formatKRW(monthSummary.net)}
+                </p>
+              </div>
+            </div>
+
+            {/* 카테고리별 지출 도넛 차트 */}
+            <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+              <h3 className="text-base font-bold mb-4">카테고리별 지출 비중</h3>
+              {categoryStats.length === 0 ? (
+                <p className="text-sm text-slate-400 text-center py-8">
+                  이번 달 지출 내역이 없습니다.
+                </p>
               ) : (
-                <div className="space-y-3">
-                  {stats.paymentList.map((p) => (
-                    <div key={p.payment}>
-                      <div className="flex justify-between text-xs font-semibold mb-1">
-                        <span className="text-slate-700">{p.payment}</span>
-                        <span className="text-slate-900">
-                          {formatKRW(p.amount)}원 ({p.percent}%)
-                        </span>
-                      </div>
-                      <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-blue-500 rounded-full"
-                          style={{ width: `${p.percent}%` }}
+                <div className="flex flex-col sm:flex-row items-center gap-6">
+                  <div className="relative w-44 h-44 shrink-0">
+                    <svg viewBox="0 0 36 36" className="w-full h-full -rotate-90">
+                      {donutSegments.map((seg) => (
+                        <circle
+                          key={seg.name}
+                          cx="18"
+                          cy="18"
+                          r="15.915"
+                          fill="transparent"
+                          stroke={seg.color}
+                          strokeWidth="4.2"
+                          strokeDasharray={seg.dashArray}
+                          strokeDashoffset={seg.dashOffset}
                         />
-                      </div>
+                      ))}
+                    </svg>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center">
+                      <span className="text-[11px] text-slate-400">총 지출</span>
+                      <span className="text-xs font-extrabold text-slate-900">
+                        {formatKRW(monthSummary.expense)}
+                      </span>
                     </div>
-                  ))}
+                  </div>
+                  <ul className="flex-1 w-full space-y-2">
+                    {categoryStats.map((cat) => (
+                      <li key={cat.name} className="flex items-center justify-between text-sm">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="w-3 h-3 rounded-full"
+                            style={{ backgroundColor: cat.color }}
+                          />
+                          <span className="font-medium text-slate-700">{cat.name}</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="font-bold text-slate-900">{formatKRW(cat.amount)}</span>
+                          <span className="text-xs text-slate-400 ml-1.5">({cat.pct}%)</span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </section>
 
-            <section className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm">
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="text-base font-bold text-slate-900">최근 6개월 수입/지출 추이</h3>
-                <div className="flex items-center gap-3 text-[11px] font-semibold text-slate-500">
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-blue-500" /> 수입
+            {/* 결제 수단별 지출 */}
+            <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+              <h3 className="text-base font-bold mb-4">결제 수단별 지출</h3>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {methodStats.map((m) => (
+                  <div key={m.name} className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+                    <p className="text-xs text-slate-500 mb-1">{m.name}</p>
+                    <p className="text-sm font-bold text-slate-900">{formatKRW(m.amount)}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* 최근 6개월 추이 */}
+            <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-base font-bold">최근 6개월 수입/지출 추이</h3>
+                <div className="flex items-center gap-3 text-[11px] font-semibold">
+                  <span className="flex items-center gap-1 text-emerald-600">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" /> 수입
                   </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-rose-400" /> 지출
+                  <span className="flex items-center gap-1 text-rose-600">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" /> 지출
                   </span>
                 </div>
               </div>
-              <SixMonthBarChart series={stats.sixMonths} />
+              <div className="grid grid-cols-6 gap-2 items-end h-44 pt-4">
+                {sixMonthTrend.map((m) => (
+                  <div key={m.ym} className="flex flex-col items-center gap-1 h-full justify-end">
+                    <div className="w-full flex items-end justify-center gap-1 flex-1">
+                      <div
+                        className="w-3 sm:w-4 bg-emerald-500 rounded-t-md transition-all"
+                        style={{
+                          height: `${Math.max(4, Math.round((m.income / maxTrendValue) * 100))}%`,
+                        }}
+                        title={`수입: ${formatKRW(m.income)}`}
+                      />
+                      <div
+                        className="w-3 sm:w-4 bg-rose-500 rounded-t-md transition-all"
+                        style={{
+                          height: `${Math.max(4, Math.round((m.expense / maxTrendValue) * 100))}%`,
+                        }}
+                        title={`지출: ${formatKRW(m.expense)}`}
+                      />
+                    </div>
+                    <span className="text-xs font-semibold text-slate-500">{m.label}</span>
+                  </div>
+                ))}
+              </div>
             </section>
-          </div>
+          </>
         )}
       </main>
 
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 flex items-center justify-around py-2 z-20">
-        {[
-          { id: 'ledger', label: '가계부', icon: Wallet },
-          { id: 'ceremony', label: '경조사', icon: HeartHandshake },
-          { id: 'stats', label: '월별 결산', icon: PieChart },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
+      {/* 모바일 하단 고정 탭 바 */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 grid grid-cols-3 z-20 pb-[env(safe-area-inset-bottom)]">
+        {navItems.map(({ id, label, shortLabel, icon: NavIcon }) => {
+          const active = activeTab === id;
           return (
             <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex flex-col items-center gap-0.5 px-4 py-1 rounded-xl text-[11px] font-bold transition ${
-                active ? 'text-blue-600' : 'text-slate-400'
+              key={id}
+              onClick={() => setActiveTab(id)}
+              className={`py-2.5 flex flex-col items-center gap-0.5 text-[11px] font-bold transition ${
+                active ? "text-blue-600" : "text-slate-400"
               }`}
             >
-              <Icon size={20} />
-              <span>{tab.label}</span>
+              <NavIcon className="w-5 h-5" />
+              <span>{shortLabel || label}</span>
             </button>
           );
         })}
       </nav>
-
-      {toast && (
-        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg z-30">
-          {toast}
-        </div>
-      )}
     </div>
   );
 }
