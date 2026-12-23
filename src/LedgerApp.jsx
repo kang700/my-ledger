@@ -489,8 +489,7 @@ export default function LedgerApp() {
       (c.memo || "").replace(/,/g, " "),
       (c.correctionNotes || []).map((n) => `[${n.date}] ${n.text}`).join(" / ").replace(/,/g, " "),
     ]);
-    const csv = "﻿" + [headers, ...rows].map((r) => r.join(",")).join("
-");
+    const csv = "\uFEFF" + [headers, ...rows].map((r) => r.join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
