@@ -165,6 +165,10 @@ const getTodayStr = () => {
 const getCurrentMonthStr = () => getTodayStr().slice(0, 7);
 
 const formatKRW = (n) => `${Number(n || 0).toLocaleString("ko-KR")}원`;
+const formatNumberInput = (val) => {
+  const digits = String(val || "").replace(/[^0-9]/g, "");
+  return digits ? Number(digits).toLocaleString("ko-KR") : "";
+};
 
 export default function LedgerApp() {
   const [activeTab, setActiveTab] = useState("ledger"); // ledger | ceremony | summary
@@ -802,11 +806,11 @@ export default function LedgerApp() {
                       금액 (원)
                     </label>
                     <input
-                      type="number"
+                      type="text"
                       inputMode="numeric"
                       placeholder="0"
                       value={txAmount}
-                      onChange={(e) => setTxAmount(e.target.value)}
+                      onChange={(e) => setTxAmount(formatNumberInput(e.target.value))}
                       className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm text-right font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
                       required
                     />
@@ -1097,11 +1101,11 @@ export default function LedgerApp() {
                       금액 (원)
                     </label>
                     <input
-                      type="number"
+                      type="text"
                       inputMode="numeric"
-                      placeholder="100000"
+                      placeholder="100,000"
                       value={ceAmount}
-                      onChange={(e) => setCeAmount(e.target.value)}
+                      onChange={(e) => setCeAmount(formatNumberInput(e.target.value))}
                       className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm text-right font-semibold"
                       required
                     />
